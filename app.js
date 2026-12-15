@@ -1133,9 +1133,25 @@
       ? 'https://vidcore.org/embed/tv/' + encodeURIComponent(id) + '/' + (season || 1) + '/' + (episode || 1) + '?autoPlay=true'
       : 'https://vidcore.org/embed/movie/' + encodeURIComponent(id) + '?autoPlay=true';
 
+    vidcoreOn = true;
+    frameFocused = false;
     showMsg('Loading VidCore Stream...', true);
-    vidcoreFrame.onload = function () { showMsg(''); };
+    vidcoreFrame.onload = function () {
+      showMsg('Press OK to select the player, then OK again to play', true);
+      clearTimeout(msgTimer);
+      msgTimer = setTimeout(function () { if (!frameFocused) { showMsg(''); } }, 8000);
+    };
     vidcoreFrame.src = url;
+  }
+
+  var vidcoreOn = false;
+  var frameFocused = false;
+
+  function focusVidcoreFrame() {
+    frameFocused = true;
+    showMsg('');
+    try { vidcoreFrame.focus(); } catch (e) {}
+    try { vidcoreFrame.contentWindow.focus(); } catch (e2) {}
   }
 
   function play() {
@@ -1152,6 +1168,8 @@
     playing = null;
     stopVideo();
     vidcoreFrame.onload = null;
+    vidcoreOn = false;
+    frameFocused = false;
     vidcoreFrame.src = 'about:blank';
     $('player').className = 'hidden';
     $('detail').className = '';
@@ -1180,6 +1198,7 @@
       if (isBack(k) && inSelect && k === KEY.BKSP) { return; }
       if (isBack(k) || k === KEY.STOP) { stop(); e.preventDefault(); }
       else if (inSelect) { return; }
+      else if (vidcoreOn && !frameFocused && (k === KEY.ENTER || k === KEY.PLAY || k === KEY.PLAYPAUSE)) { focusVidcoreFrame(); e.preventDefault(); }
       else if (videoKey(k)) { e.preventDefault(); }
       else if (playing && playing.ep.vidcore && k === KEY.RIGHT) { stepEpisode(1); e.preventDefault(); }
       else if (playing && playing.ep.vidcore && k === KEY.LEFT) { stepEpisode(-1); e.preventDefault(); }
