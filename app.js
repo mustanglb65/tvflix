@@ -10,7 +10,10 @@
   var current = null;
   var msgTimer = null;
 
+  var BUILD = '1.8.2';
+
   var $ = function (id) { return document.getElementById(id); };
+  $('credit').textContent = $('credit').textContent + '  ·  TVFlix v' + BUILD;
   var rowsInner = $('rows-inner');
   var vidcoreFrame = $('vidcore-frame');
 
@@ -1135,8 +1138,16 @@
 
     vidcoreOn = true;
     frameFocused = false;
+    var loadId = ++vidcoreLoadId;
+    clearTimeout(vidcoreWatch);
+    vidcoreWatch = setTimeout(function () {
+      if (loadId === vidcoreLoadId && vidcoreOn) {
+        showMsg('VidCore is not loading on this TV. Press Back.  (v' + BUILD + ')', true);
+      }
+    }, 15000);
     showMsg('Loading VidCore Stream...', true);
     vidcoreFrame.onload = function () {
+      clearTimeout(vidcoreWatch);
       showMsg('Press OK to select the player, then OK again to play', true);
       clearTimeout(msgTimer);
       msgTimer = setTimeout(function () { if (!frameFocused) { showMsg(''); } }, 8000);
@@ -1146,6 +1157,8 @@
 
   var vidcoreOn = false;
   var frameFocused = false;
+  var vidcoreLoadId = 0;
+  var vidcoreWatch = null;
 
   function focusVidcoreFrame() {
     frameFocused = true;
@@ -1170,6 +1183,7 @@
     vidcoreFrame.onload = null;
     vidcoreOn = false;
     frameFocused = false;
+    clearTimeout(vidcoreWatch);
     vidcoreFrame.src = 'about:blank';
     $('player').className = 'hidden';
     $('detail').className = '';
