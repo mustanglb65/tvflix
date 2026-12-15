@@ -42,6 +42,66 @@
 
   function norm(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
 
+  function tmdbItem(m, kind) {
+    kind = kind || m.media_type;
+    if ((kind !== 'movie' && kind !== 'tv') || !m.poster_path || m.adult) { return null; }
+    var date = m.release_date || m.first_air_date || '';
+    var bits = [];
+    if (date) { bits.push(date.substring(0, 4)); }
+    if (m.vote_average) { bits.push('★ ' + m.vote_average.toFixed(1)); }
+    bits.push(kind === 'tv' ? 'TV Series' : 'Film');
+    return {
+      tmdbId: m.id, kind: kind, title: m.title || m.name, year: date.substring(0, 4),
+      description: m.overview, poster: TMDB_IMG + m.poster_path, meta: bits.join('  ·  ')
+    };
+  }
+
+  function archiveItem(d) {
+    return {
+      id: d.identifier, archive: true, title: clean(d.title), description: clean(d.description),
+      year: d.year ? String(d.year).substring(0, 4) : '', poster: ARCHIVE + '/services/img/' + d.identifier
+    };
+  }
+
+  /* Paging source for a row: load(page, cb) calls cb(items) or cb(null) on failure. */
+  function makeSrc(totalPages, loader) {
+    return { page: 1, total: Math.max(1, Math.min(totalPages || 1, 500)), loading: false, load: loader, seen: null, base: null };
+  }
+
+  function loadMore(row) {
+    var s = row && row.src;
+    if (!s || s.loading || s.page >= s.total) { return; }
+    s.loading = true;
+    s.load(s.page + 1, function (items) {
+      s.loading = false;
+      if (!items) { s.total = s.page; return; }
+      s.page++;
+      if (!s.seen) {
+        s.seen = {};
+        (s.base ? s.base.items : row.items).forEach(function (it) { s.seen[itemKey(it)] = 1; });
+        row.items.forEach(function (it) { s.seen[itemKey(it)] = 1; });
+      }
+      var fresh = items.filter(function (it) {
+        var k = itemKey(it);
+        if (s.seen[k]) { return false; }
+        s.seen[k] = 1;
+        return true;
+      });
+      fresh.forEach(function (it) {
+        row.items.push(it);
+        if (s.base && s.base.items !== row.items) { s.base.items.push(it); }
+      });
+      var r = rows.indexOf(row);
+      if (r >= 0 && rowsInner.children[r] && fresh.length) {
+        var track = rowsInner.children[r].querySelector('.track');
+        var start = row.items.length - fresh.length;
+        for (var i = 0; i < fresh.length; i++) { track.appendChild(makeCard(fresh[i], r, start + i)); }
+        updateFocus();
+      }
+      if (!fresh.length) { loadMore(row); }
+    });
+  }
+
   function enrichOne(item, cb) {
     var year = item.year || (item.title.match(/\b(18|19|20)\d\d\b/) || [])[0];
     var name = item.title.replace(/\(.*?\)|\[.*?\]/g, ' ').replace(/\b(18|19|20)\d\d\b/g, ' ')
@@ -95,12 +155,10 @@
       var results = new Array(cat.rows.length);
       var shown = false, timer = null;
 
-      /* Build the row list from whatever has arrived so far, in catalog order. */
       var assemble = function () {
         var list = [], seenArchive = {};
         for (var i = 0; i < results.length; i++) {
           if (!results[i]) { continue; }
-          /* Internet Archive rows overlap a lot: show each film only once, in the first row it appears. */
           var items = results[i].items.filter(function (it) {
             if (!it.archive) { return true; }
             var keys = [it.id, 't:' + norm(it.title)];
@@ -108,7 +166,7 @@
             seenArchive[keys[0]] = seenArchive[keys[1]] = true;
             return true;
           });
-          if (items.length) { list.push({ title: results[i].title, items: items }); }
+          if (items.length) { list.push({ title: results[i].title, items: items, src: results[i].src }); }
         }
         return withContinue(list);
       };
@@ -116,7 +174,7 @@
       var show = function () {
         timer = null;
         var list = assemble();
-        if (homeRows) { homeRows = list; return; } /* user is looking at search results */
+        if (homeRows) { homeRows = list; return; }
         rows = list;
         if (!list.length) {
           if (pending <= 0) { setStatus('Nothing to show - check your internet connection'); }
@@ -127,7 +185,6 @@
         shown = true;
       };
 
-      /* Show rows as soon as they arrive instead of waiting for the slowest one. */
       var done = function () {
         pending--;
         if (pending <= 0) { clearTimeout(timer); show(); }
@@ -154,31 +211,41 @@
             }).filter(function (it) {
               return !cat.hide || !cat.hide.length || !hide.test(it.title + ' ' + it.description);
             });
-            /* No per-film TMDB lookups here (hundreds of requests choke a slow TV connection):
-               a film is looked up once, when you open it. */
             results[i] = { title: row.title, items: list };
+            results[i].src = makeSrc(Math.ceil((data.response.numFound || 0) / (row.limit || 25)), function (page, cb) {
+              get(ARCHIVE + q + '&page=' + page, function (e2, d2) {
+                if (e2 || !d2 || !d2.response) { cb(null); return; }
+                cb(d2.response.docs.map(archiveItem).filter(function (it) {
+                  return !cat.hide || !cat.hide.length || !hide.test(it.title + ' ' + it.description);
+                }));
+              });
+            });
+            results[i].src.base = results[i];
             done();
           });
         } else if (row.source === 'tmdb') {
           if (!TMDB_KEY) { done(); return; }
           var kind = row.type === 'tv' ? 'tv' : 'movie';
-          var turl = TMDB_API + row.path + (row.path.indexOf('?') > -1 ? '&' : '?') +
-            'api_key=' + TMDB_KEY + '&language=en-US&include_adult=false';
-          get(turl, function (e, data) {
+          var tmdbUrl = function (page) {
+            return TMDB_API + row.path + (row.path.indexOf('?') > -1 ? '&' : '?') +
+              'api_key=' + TMDB_KEY + '&language=en-US&include_adult=false&page=' + page;
+          };
+          var hideT = (cat.hide && cat.hide.length) ? new RegExp('\\b(' + cat.hide.join('|') + ')', 'i') : null;
+          var mapPage = function (data) {
+            var out = [];
+            data.results.forEach(function (m) {
+              var it = tmdbItem(m, kind);
+              if (it && (!hideT || !hideT.test(it.title + ' ' + it.description))) { out.push(it); }
+            });
+            return out;
+          };
+          get(tmdbUrl(1), function (e, data) {
             if (e || !data || !data.results) { done(); return; }
-            var hideT = (cat.hide && cat.hide.length) ? new RegExp('\\b(' + cat.hide.join('|') + ')', 'i') : null;
-            var list = data.results.filter(function (m) { return m.poster_path && !m.adult; }).map(function (m) {
-              var date = m.release_date || m.first_air_date || '';
-              var bits = [];
-              if (date) { bits.push(date.substring(0, 4)); }
-              if (m.vote_average) { bits.push('★ ' + m.vote_average.toFixed(1)); }
-              bits.push(kind === 'tv' ? 'TV Series' : 'Film');
-              return {
-                tmdbId: m.id, kind: kind, title: m.title || m.name, year: date.substring(0, 4),
-                description: m.overview, poster: TMDB_IMG + m.poster_path, meta: bits.join('  ·  ')
-              };
-            }).filter(function (it) { return !hideT || !hideT.test(it.title + ' ' + it.description); });
-            results[i] = { title: row.title, items: list };
+            results[i] = { title: row.title, items: mapPage(data) };
+            results[i].src = makeSrc(data.total_pages, function (page, cb) {
+              get(tmdbUrl(page), function (e2, d2) { cb(e2 || !d2 || !d2.results ? null : mapPage(d2)); });
+            });
+            results[i].src.base = results[i];
             done();
           });
         } else {
@@ -199,6 +266,24 @@
     });
   }
 
+  function makeCard(it, r, c) {
+    var card = document.createElement('div');
+    card.className = 'card';
+    if (it.poster) { card.setAttribute('data-poster', it.poster); }
+    var cap = document.createElement('div');
+    cap.className = 'cap';
+    cap.textContent = it.title;
+    card.appendChild(cap);
+
+    var badge = document.createElement('div');
+    badge.className = 'badge';
+    badge.textContent = it.contLabel || '▶ STREAM';
+    card.appendChild(badge);
+
+    card.onclick = function () { focus.r = r; focus.c = c; updateFocus(); openDetail(); };
+    return card;
+  }
+
   function render(keepFocus) {
     rowsInner.innerHTML = '';
     lastFocusEl = null;
@@ -212,27 +297,8 @@
       wrap.className = 'track-wrap';
       var track = document.createElement('div');
       track.className = 'track';
-      row.items.forEach(function (it, c) {
-        var card = document.createElement('div');
-        card.className = 'card';
-        /* posters load lazily (only for cards near the screen) - see updateFocus */
-        if (it.poster) { card.setAttribute('data-poster', it.poster); }
-        var cap = document.createElement('div');
-        cap.className = 'cap';
-        cap.textContent = it.title;
-        card.appendChild(cap);
-        
-        var badge = document.createElement('div');
-        badge.className = 'badge';
-        badge.textContent = it.contLabel || '▶ STREAM';
-        card.appendChild(badge);
-
-        /* mouse: click a card to open it */
-        card.onclick = function () { focus.r = r; focus.c = c; updateFocus(); openDetail(); };
-        track.appendChild(card);
-      });
+      row.items.forEach(function (it, c) { track.appendChild(makeCard(it, r, c)); });
       wrap.appendChild(track);
-      /* mouse: arrows to scroll a row sideways (only shown when a mouse is being used) */
       [['left', -5, '‹'], ['right', 5, '›']].forEach(function (a) {
         var ar = document.createElement('div');
         ar.className = 'arrow ' + a[0];
@@ -251,7 +317,6 @@
     });
     $('homeback').className = 'sbtn mouseonly' + (homeRows ? '' : ' hidden');
     if (keepFocus) {
-      /* rows were added while browsing: stay where the user is */
       focus.r = Math.min(focus.r, rows.length - 1);
       if (focus.r >= 0) { focus.c = Math.min(focus.c, rows[focus.r].items.length - 1); }
     } else {
@@ -260,7 +325,7 @@
     updateFocus();
   }
 
-  var homeRows = null; /* the normal catalog, saved while search results are shown */
+  var homeRows = null;
 
   function openSearch() {
     var inp = $('search-input');
@@ -273,7 +338,6 @@
 
   var searchCancelled = false;
 
-  /* Samsung's on-screen keyboard: "Done" = 65376, "Cancel" = 65385 (it does not send Enter). */
   (function () {
     var inp = $('search-input');
     var go = function (e) {
@@ -286,7 +350,6 @@
     };
     inp.addEventListener('keydown', go);
     inp.addEventListener('keyup', go);
-    /* fires when the keyboard closes after typing, whichever key closed it */
     inp.addEventListener('change', function () {
       if (view === 'search' && !searchCancelled && inp.value.replace(/\s/g, '')) { doSearch(inp.value); }
     });
@@ -313,13 +376,13 @@
     closeSearch();
     if (!q) { return; }
     setStatus('Searching...');
-    var out = [null, null], pending = 2;
+    var out = [null, null], pending = 2, srcs = [null, null];
     var hideRe = null;
     var finish = function () {
       if (--pending > 0) { return; }
       var found = [];
-      if (out[0] && out[0].length) { found.push({ title: 'Results for "' + q + '"', items: out[0] }); }
-      if (out[1] && out[1].length) { found.push({ title: 'Free to Watch: "' + q + '"', items: out[1] }); }
+      if (out[0] && out[0].length) { found.push({ title: 'Results for "' + q + '"', items: out[0], src: srcs[0] }); }
+      if (out[1] && out[1].length) { found.push({ title: 'Free to Watch: "' + q + '"', items: out[1], src: srcs[1] }); }
       if (!found.length) { setStatus('No results for "' + q + '"'); return; }
       if (!homeRows) { homeRows = rows; }
       rows = found;
@@ -331,22 +394,25 @@
       if (hide.length) { hideRe = new RegExp('\\b(' + hide.join('|') + ')', 'i'); }
       var bad = function (it) { return hideRe && hideRe.test(it.title + ' ' + (it.description || '')); };
 
+      var searchUrl = function (page) {
+        return TMDB_API + '/search/multi?api_key=' + TMDB_KEY + '&include_adult=false&language=en-US&query=' +
+          encodeURIComponent(q) + '&page=' + page;
+      };
+      var mapSearch = function (data) {
+        var list = [];
+        data.results.forEach(function (m) {
+          var it = tmdbItem(m);
+          if (it && !bad(it)) { list.push(it); }
+        });
+        return list;
+      };
       if (!TMDB_KEY) { out[0] = []; finish(); } else {
-        get(TMDB_API + '/search/multi?api_key=' + TMDB_KEY + '&include_adult=false&language=en-US&query=' +
-          encodeURIComponent(q), function (e, data) {
+        get(searchUrl(1), function (e, data) {
           var list = [];
           if (!e && data && data.results) {
-            data.results.forEach(function (m) {
-              if ((m.media_type !== 'movie' && m.media_type !== 'tv') || !m.poster_path) { return; }
-              var kind = m.media_type;
-              var date = m.release_date || m.first_air_date || '';
-              var bits = [];
-              if (date) { bits.push(date.substring(0, 4)); }
-              if (m.vote_average) { bits.push('★ ' + m.vote_average.toFixed(1)); }
-              bits.push(kind === 'tv' ? 'TV Series' : 'Film');
-              var it = { tmdbId: m.id, kind: kind, title: m.title || m.name, year: date.substring(0, 4),
-                description: m.overview, poster: TMDB_IMG + m.poster_path, meta: bits.join('  ·  ') };
-              if (!bad(it)) { list.push(it); }
+            list = mapSearch(data);
+            srcs[0] = makeSrc(data.total_pages, function (page, cb) {
+              get(searchUrl(page), function (e2, d2) { cb(e2 || !d2 || !d2.results ? null : mapSearch(d2)); });
             });
           }
           out[0] = list;
@@ -362,12 +428,17 @@
         var list = [], seen = {};
         if (!e && data && data.response) {
           data.response.docs.forEach(function (d) {
-            var it = { id: d.identifier, archive: true, title: clean(d.title), description: clean(d.description),
-              year: d.year ? String(d.year).substring(0, 4) : '', poster: ARCHIVE + '/services/img/' + d.identifier };
+            var it = archiveItem(d);
             var k = norm(it.title);
             if (seen[k] || bad(it)) { return; }
             seen[k] = true;
             list.push(it);
+          });
+          srcs[1] = makeSrc(Math.ceil((data.response.numFound || 0) / 30), function (page, cb) {
+            get(ARCHIVE + aq + '&page=' + page, function (e2, d2) {
+              if (e2 || !d2 || !d2.response) { cb(null); return; }
+              cb(d2.response.docs.map(archiveItem).filter(function (it) { return !bad(it); }));
+            });
           });
         }
         out[1] = list;
@@ -390,7 +461,6 @@
         track._off = off;
         track.style.webkitTransform = track.style.transform = 'translateX(-' + off + 'px)';
       }
-      /* load posters only for rows near the screen and cards near the visible part of the row */
       if (Math.abs(r - Math.max(focus.r, 0)) <= 1) {
         for (var k = Math.max(0, c - 1); k < Math.min(cards.length, c + 8); k++) {
           var cd = cards[k];
@@ -402,7 +472,6 @@
         }
       }
     }
-    /* only touch the previously and newly focused cards (not every card) */
     if (lastFocusEl) { lastFocusEl.className = 'card'; lastFocusEl = null; }
     if (focus.r >= 0 && rowEls[focus.r]) {
       var fc = rowEls[focus.r].querySelector('.track').children[focus.c];
@@ -410,15 +479,16 @@
     }
     var vOff = Math.max(0, focus.r - 1) * ROW_HEIGHT;
     rowsInner.style.webkitTransform = rowsInner.style.transform = 'translateY(-' + vOff + 'px)';
+    var fr = rows[focus.r];
+    if (fr && fr.src && focus.c >= fr.items.length - 8) { loadMore(fr); }
   }
 
   var detailBtn = 0;
-  var detailZone = 0;   /* 0 = Play/Trailer buttons, 1 = season row, 2 = episode list */
+  var detailZone = 0;
   var detailSeason = 1, epIdx = 0, epTop = 0;
-  var playing = null;   /* { item, ep } while a video is playing */
+  var playing = null;
   var lastSave = 0;
 
-  /* ---- watched / resume progress (kept on this device) ---- */
   var store = {};
   try { store = JSON.parse(localStorage.getItem('tvflix.progress') || '{}') || {}; } catch (e) { store = {}; }
   function saveStore() { try { localStorage.setItem('tvflix.progress', JSON.stringify(store)); } catch (e) {} }
@@ -431,7 +501,6 @@
     r.last = epKey;
     r.ts = Date.now();
     r.finished = false;
-    /* remember enough about Internet Archive items to show them in "Continue Watching" next time */
     if (it.archive) { r.snap = { id: it.id, archive: true, title: it.title, poster: it.poster, year: it.year, description: it.description }; }
     var ep0 = null;
     if (it.eps) { for (var q = 0; q < it.eps.length; q++) { if (it.eps[q].key === epKey) { ep0 = it.eps[q]; break; } } }
@@ -444,14 +513,13 @@
     if (!playing || !vid.getAttribute('src')) { return; }
     var d = vid.duration, t = vid.currentTime;
     if (!(d > 0) || t < 5) { return; }
-    if (t / d > 0.97 || vid.ended) { return; }   /* the end of an episode is handled by onended */
+    if (t / d > 0.97 || vid.ended) { return; }
     if (!force && Date.now() - lastSave < 5000) { return; }
     lastSave = Date.now();
     setProg(playing.item, playing.ep.key, t, d);
     saveStore();
   }
 
-  /* ---- episodes: My Library series / multi-file Archive items ---- */
   function localEps(it) {
     var eps = [];
     if (it.seasons) {
@@ -477,14 +545,13 @@
       var key = f.original || f.name;
       var g = groups[key];
       if (!g) { g = groups[key] = { key: key, files: [], title: f.title }; keys.push(key); }
-      g.files.push(f);                       /* all versions of this episode; the quality setting picks one at play time */
+      g.files.push(f);
       if (!g.title && f.title) { g.title = f.title; }
     });
     keys.sort(function (a, b) { return a.localeCompare(b, undefined, { numeric: true }); });
-    if (!keys.length) { return []; }   /* one file = a single film (still gets resume/watched) */
+    if (!keys.length) { return []; }
     return keys.map(function (k, i) {
       var g = groups[k];
-      /* nice title: drop the folder, the extension and the "Show - S01E02 -" prefix */
       var name = (g.title || k).replace(/^.*\//, '').replace(/\.[a-z0-9]{2,4}$/i, '').replace(/[_]+/g, ' ');
       var tail = name.replace(/^.*?\bs\d{1,2}\s*e\d{1,3}\b[\s\-–:.]*/i, '');
       if (tail && tail !== name) { name = tail; }
@@ -495,9 +562,8 @@
     });
   }
 
-  /* ---- "Continue Watching" row: everything you started and haven't finished ---- */
-  var libraryItems = [];   /* My Library items (rebuilt from catalog.json every start) */
-  var contCache = {};      /* keeps loaded episode lists for items shown in the row */
+  var libraryItems = [];
+  var contCache = {};
   var contSig = '';
 
   function continueRow() {
@@ -508,7 +574,6 @@
       if (!r || !r.last || r.finished) { continue; }
       var base = null;
       if (k.indexOf('a:') === 0 && r.snap) {
-        /* a private copy, so loaded episode lists never leak into what is saved */
         if (!contCache[k]) { contCache[k] = {}; for (var sp in r.snap) { contCache[k][sp] = r.snap[sp]; } }
         base = contCache[k];
       }
@@ -517,7 +582,7 @@
       }
       if (!base) { continue; }
       var c = {};
-      for (var p in base) { if (base.hasOwnProperty(p)) { c[p] = base[p]; } }   /* copy: the label is for this row only */
+      for (var p in base) { if (base.hasOwnProperty(p)) { c[p] = base[p]; } }
       c.contLabel = r.label || 'Continue';
       found.push({ it: c, ts: r.ts || 0, base: base, k: k });
     }
@@ -537,7 +602,6 @@
     return cr ? [cr].concat(rest) : rest;
   }
 
-  /* after leaving a film/episode: update the row (and keep the user's place) only if it changed */
   function refreshContinue() {
     if (homeRows) { return; }
     var cr = continueRow();
@@ -657,7 +721,6 @@
     $('detail-quality').textContent = 'Quality: ' + (quality === 'low' ? 'Low (faster)' : 'High');
     if (detailBtn >= list.length) { detailBtn = 0; }
     list.forEach(function (b, i) { b.el.className = 'btn' + (i === detailBtn && detailZone === 0 ? ' focus' : ''); });
-    /* the Play button says what it will play: Play / Continue S1 E3 / Resume 12:03 */
     var lab = '▶ Play';
     if (current && current.eps && current.eps.length) {
       var re = resumeEpisode(current), p = re && getProg(current, re.key);
@@ -691,10 +754,9 @@
     renderWhere(current);
     $('detail').className = '';
     view = 'detail';
-    setupEps();                                   /* episode picker for series (hidden for single films) */
+    setupEps();
     if (current.archive) { loadArchiveEps(current); }
 
-    /* free films: fetch the nicer poster/description from TMDB once, only for the film you opened */
     if (current.archive && !current.enriched && TMDB_KEY) {
       current.enriched = true;
       var opened = current;
@@ -721,6 +783,31 @@
         if (best) { current.trailer = best.key; }
         updateButtons();
       });
+
+      if (current.kind === 'tv' && !current.eps) {
+        var openedTv = current;
+        get(base + '?api_key=' + TMDB_KEY + '&language=en-US', function (e, tv) {
+          if (e || !tv || !tv.seasons) { return; }
+          var eps = [];
+          tv.seasons.forEach(function (s) {
+            if (!s.season_number || s.season_number < 1) { return; }
+            var count = s.episode_count || 1;
+            for (var n = 1; n <= count; n++) {
+              eps.push({
+                key: 's' + s.season_number + 'e' + n,
+                season: s.season_number,
+                num: n,
+                title: 'Episode ' + n,
+                vidcore: true
+              });
+            }
+          });
+          if (eps.length) {
+            openedTv.eps = eps;
+            if (view === 'detail' && current === openedTv) { setupEps(); }
+          }
+        });
+      }
     }
   }
 
@@ -747,35 +834,30 @@
     if (t && !keep) { msgTimer = setTimeout(function () { m.textContent = ''; }, 2000); }
   }
 
-  /* Free Internet Archive films: play the video file directly in a plain <video> element.
-     (archive.org's embed page needs a modern browser and hangs on older TVs.) */
   var vid = $('vid');
   var playToken = 0;
   var loadTimer = null;
 
-  /* Video quality for Internet Archive films. "Low" uses the small 512Kb version when a film has one:
-     it starts much sooner on a slow connection or an old TV. Old Tizen TVs (3.0 / 4.0) default to Low. */
   var QUALITY_ORDER = {
-    low:  ['512Kb MPEG4', 'h.264', 'MPEG4', 'h.264 HD'],
-    high: ['h.264', 'MPEG4', 'h.264 HD', '512Kb MPEG4']
+    low:  ['512Kb MPEG4', 'MPEG4', 'h.264'],
+    high: ['MPEG4', 'h.264', '512Kb MPEG4', 'h.264 HD']
   };
-  var quality = 'high';
+  var quality = 'low';
   (function () {
-    var m = (navigator.userAgent || '').match(/Tizen[ \/](\d+)/);
-    if (m && parseInt(m[1], 10) <= 4) { quality = 'low'; }
     try { var q = localStorage.getItem('tvflix.quality'); if (q === 'low' || q === 'high') { quality = q; } } catch (e) {}
   })();
 
-  function chooseFile(files) {
-    var order = QUALITY_ORDER[quality], mp4 = /\.(mp4|m4v)$/i, i, j;
+  function chooseFile(files, tried, q) {
+    var order = QUALITY_ORDER[q || quality], mp4 = /\.(mp4|m4v)$/i, i, j;
+    tried = tried || [];
     for (i = 0; i < order.length; i++) {
       for (j = 0; j < files.length; j++) {
-        if (files[j].format === order[i] && mp4.test(files[j].name)) { return files[j]; }
+        if (files[j].format === order[i] && mp4.test(files[j].name) && tried.indexOf(files[j].name) < 0) { return files[j]; }
       }
     }
-    var best = null;   /* no known format: take the smallest mp4 */
+    var best = null;
     for (j = 0; j < files.length; j++) {
-      if (!mp4.test(files[j].name)) { continue; }
+      if (!mp4.test(files[j].name) || tried.indexOf(files[j].name) >= 0) { continue; }
       if (!best || (parseInt(files[j].size, 10) || 0) < (parseInt(best.size, 10) || 0)) { best = files[j]; }
     }
     return best;
@@ -788,7 +870,6 @@
     updateButtons();
   }
 
-  /* ---- screen modes for the video player: Fit / Fill / Stretch / Zoom ---- */
   var ASPECTS = ['Fit', 'Fill', 'Stretch', 'Zoom'];
   var aspect = 0;
   try { aspect = parseInt(localStorage.getItem('tvflix.aspect'), 10) || 0; } catch (e) {}
@@ -803,7 +884,6 @@
     showMsg('Screen: ' + ASPECTS[aspect]);
   }
 
-  /* ---- control bar (time, progress, buttons) ---- */
   var barTimer = null;
 
   function fmt(t) {
@@ -842,29 +922,45 @@
     $('player').className = '';
     view = 'player';
     playing = { item: item, ep: ep };
+    updateEpBar();
+    if (ep.vidcore) {
+      detailSeason = ep.season;
+      epIdx = Math.max(0, epsInSeason(item, ep.season).indexOf(ep));
+      playVidcore(item, ep.season, ep.num);
+      return;
+    }
     var token = ++playToken;
     vid.className = 'hidden';
     var p = getProg(item, ep.key);
     var start = (p && !p.done) ? p.pos : 0;
-    var url = ep.url, size = ep.size || 0;
-    if (ep.cands) {                                     /* Internet Archive: choose the version by quality */
-      var f = chooseFile(ep.cands);
-      if (f) {
-        url = ARCHIVE + '/download/' + encodeURIComponent(ep.archiveId) + '/' + encodeURIComponent(f.name);
-        size = parseInt(f.size, 10) || 0;
-      }
+    var url = ep.url, size = ep.size || 0, retry = null;
+    if (ep.cands) {
+      var tried = [];
+      var startFile = function (q) {
+        var f = chooseFile(ep.cands, tried, q);
+        if (!f) { return false; }
+        tried.push(f.name);
+        playVideo(ARCHIVE + '/download/' + encodeURIComponent(ep.archiveId) + '/' + encodeURIComponent(f.name),
+          parseInt(f.size, 10) || 0, token, start, retry, q || quality);
+        return true;
+      };
+      retry = function () {
+        if (token !== playToken) { return false; }
+        showMsg('Trying a smaller version...', true);
+        return startFile('low');
+      };
+      if (startFile()) { return; }
     }
     if (!url) { showMsg('This episode has no video link. Press Back.', true); return; }
     playVideo(url, size, token, start);
   }
 
-  function playVideo(url, sizeBytes, token, startPos) {
+  function playVideo(url, sizeBytes, token, startPos, retry, q) {
     vid.onloadedmetadata = function () {
       if (token === playToken && startPos > 10 && vid.duration && startPos < vid.duration - 30) {
         try { vid.currentTime = startPos; showMsg('Resuming at ' + fmt(startPos)); } catch (e) {}
       }
     };
-    /* when an episode ends: mark it watched and roll on to the next one */
     vid.onended = function () {
       if (token !== playToken || !playing) { return; }
       var item = playing.item, ep = playing.ep;
@@ -888,6 +984,7 @@
     vid.onerror = function () {
       if (token !== playToken) { return; }
       clearInterval(loadTimer);
+      if (retry && retry()) { return; }
       var code = vid.error ? vid.error.code : '?';
       showMsg('This video could not be played (error ' + code + '). ' +
         (code === 4 || code === 3 ? 'Try Quality: Low on the film page. ' : 'Check the connection. ') + 'Press Back.', true);
@@ -899,21 +996,21 @@
     vid.className = '';
     applyAspect();
     showBar();
-    var sizeTxt = sizeBytes ? ' (' + Math.round(sizeBytes / 1048576) + ' MB, ' + quality + ' quality)' : '';
+    var sizeTxt = sizeBytes ? ' (' + Math.round(sizeBytes / 1048576) + ' MB, ' + (q || quality) + ' quality)' : '';
     showMsg('Loading' + sizeTxt + '...', true);
-    /* live "Loading 12s - buffered 3%" so a slow start is visible, not a frozen screen */
     var t0 = Date.now();
     clearInterval(loadTimer);
     loadTimer = setInterval(function () {
       if (token !== playToken) { clearInterval(loadTimer); return; }
-      if (vid.readyState >= 3) { clearInterval(loadTimer); showMsg(''); return; }   /* ready (playing or waiting for OK) */
+      if (vid.readyState >= 3) { clearInterval(loadTimer); showMsg(''); return; }
       var s = Math.round((Date.now() - t0) / 1000), b = '';
+      if (s >= 8 && vid.readyState < 2 && retry && retry()) { return; }
       try {
         if (vid.buffered.length && vid.duration) {
           b = ' - buffered ' + Math.round(vid.buffered.end(vid.buffered.length - 1) / vid.duration * 100) + '%';
         }
       } catch (e) {}
-      showMsg('Loading' + sizeTxt + ' ' + s + 's' + b + (s > 30 ? ' - slow? try Quality: Low on the film page' : ''), true);
+      showMsg('Loading' + sizeTxt + ' ' + s + 's' + b + (s > 15 ? ' - slow? try Quality: Low on the film page' : ''), true);
     }, 1000);
     var p = vid.play();
     if (p && p.catch) { p.catch(function () {}); }
@@ -962,11 +1059,83 @@
     else if (k === KEY.PAUSE) { if (!vid.paused) { togglePause(); } }
     else if (k === KEY.RIGHT || k === KEY.FF) { seekBy(30); }
     else if (k === KEY.LEFT || k === KEY.RW) { seekBy(-10); }
-    else if (k === KEY.UP || k === 65 || k === 405) { cycleAspect(); }  /* Up, A, or the remote's yellow button */
-    else if (k === KEY.DOWN) { /* just shows the bar */ }
+    else if (k === KEY.UP || k === 65 || k === 405) { cycleAspect(); }
+    else if (k === KEY.DOWN) { }
     else if (k === 70) { toggleFullscreen(); }
     else { return false; }
     return true;
+  }
+
+  function updateEpBar() {
+    var bar = $('epbar'), pl = $('player');
+    var it = playing && playing.item, ep = playing && playing.ep;
+    if (!it || !ep || !ep.vidcore || !it.eps || it.eps.length < 2) { bar.className = 'hidden'; pl.className = ''; return; }
+    bar.className = '';
+    pl.className = 'tvmode';
+    var ss = $('eb-season'), es = $('eb-ep');
+    ss.innerHTML = '';
+    seasonList(it).forEach(function (s) {
+      var o = document.createElement('option');
+      o.value = s; o.textContent = 'Season ' + s;
+      ss.appendChild(o);
+    });
+    ss.value = ep.season;
+    es.innerHTML = '';
+    epsInSeason(it, ep.season).forEach(function (e) {
+      var o = document.createElement('option');
+      o.value = e.key; o.textContent = 'Episode ' + e.num;
+      es.appendChild(o);
+    });
+    es.value = ep.key;
+    $('eb-title').textContent = it.title + '  ·  S' + ep.season + ' E' + ep.num;
+  }
+
+  function stepEpisode(d) {
+    if (!playing || !playing.item.eps) { return; }
+    var list = playing.item.eps, i = list.indexOf(playing.ep);
+    if (i >= 0 && list[i + d]) { playEpisode(list[i + d]); }
+  }
+
+  function stepSeason(d) {
+    if (!playing || !playing.item.eps) { return; }
+    var sl = seasonList(playing.item), i = sl.indexOf(playing.ep.season), s = sl[i + d];
+    if (s === undefined) { return; }
+    playEpisode(epsInSeason(playing.item, s)[0]);
+  }
+
+  $('eb-season').onchange = function () {
+    var l = epsInSeason(playing.item, parseInt(this.value, 10));
+    this.blur();
+    if (l.length) { playEpisode(l[0]); }
+  };
+  $('eb-ep').onchange = function () {
+    var key = this.value, list = playing.item.eps;
+    this.blur();
+    for (var i = 0; i < list.length; i++) { if (list[i].key === key) { playEpisode(list[i]); return; } }
+  };
+  $('eb-sp').onclick = function () { stepSeason(-1); };
+  $('eb-sn').onclick = function () { stepSeason(1); };
+  $('eb-ep-p').onclick = function () { stepEpisode(-1); };
+  $('eb-ep-n').onclick = function () { stepEpisode(1); };
+
+  function playVidcore(item, season, episode) {
+    stopVideo();
+    vid.className = 'hidden';
+    $('vbar').className = 'hidden';
+
+    var id = item.tmdbId || item.id;
+    if (!id) {
+      showMsg('Missing TMDB ID for this title. Press Back.', true);
+      return;
+    }
+
+    var url = (item.kind === 'tv')
+      ? 'https://vidcore.org/embed/tv/' + encodeURIComponent(id) + '/' + (season || 1) + '/' + (episode || 1) + '?autoPlay=true'
+      : 'https://vidcore.org/embed/movie/' + encodeURIComponent(id) + '?autoPlay=true';
+
+    showMsg('Loading VidCore Stream...', true);
+    vidcoreFrame.onload = function () { showMsg(''); };
+    vidcoreFrame.src = url;
   }
 
   function play() {
@@ -975,29 +1144,20 @@
     if (current.eps && current.eps.length) { playEpisode(resumeEpisode(current)); return; }
     if (current.archive) { playArchive(current); return; }
     if (current.video) { playVideo(current.video, 0, ++playToken); return; }
-    var type = (current.kind === 'tv') ? 'tv' : 'movie';
-    var movieId = current.tmdbId || current.id || '';
-
-    var url = 'https://vidcore.io/' + type + '/' + encodeURIComponent(movieId);
-    if (type === 'tv') {
-      url += '/1/1';
-    }
-    url += '?autoPlay=true';
-
-    vidcoreFrame.src = url;
-    showMsg('Loading VidCore Stream...', true);
+    playVidcore(current, 1, 1);
   }
 
   function stop() {
     saveProgress(true);
     playing = null;
     stopVideo();
+    vidcoreFrame.onload = null;
     vidcoreFrame.src = 'about:blank';
     $('player').className = 'hidden';
     $('detail').className = '';
     view = 'detail';
     detailZone = 0;
-    renderEpisodes();   /* refresh the watched marks and the Play button label */
+    renderEpisodes();
   }
 
   var KEY = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13, BACK: 10009, ESC: 27, BKSP: 8,
@@ -1013,12 +1173,18 @@
   });
 
   function handleKey(k, e) {
-    /* F = browser fullscreen on a PC (not while typing in the search box) */
     if (k === 70 && view !== 'search') { toggleFullscreen(); return; }
 
     if (view === 'player') {
+      var inSelect = e.target && e.target.tagName === 'SELECT';
+      if (isBack(k) && inSelect && k === KEY.BKSP) { return; }
       if (isBack(k) || k === KEY.STOP) { stop(); e.preventDefault(); }
+      else if (inSelect) { return; }
       else if (videoKey(k)) { e.preventDefault(); }
+      else if (playing && playing.ep.vidcore && k === KEY.RIGHT) { stepEpisode(1); e.preventDefault(); }
+      else if (playing && playing.ep.vidcore && k === KEY.LEFT) { stepEpisode(-1); e.preventDefault(); }
+      else if (playing && playing.ep.vidcore && k === KEY.UP) { stepSeason(-1); e.preventDefault(); }
+      else if (playing && playing.ep.vidcore && k === KEY.DOWN) { stepSeason(1); e.preventDefault(); }
       return;
     }
 
@@ -1057,7 +1223,6 @@
     }
 
     if (view === 'search') {
-      /* let the on-screen keyboard / input handle typing; only Enter and Back are ours */
       if (k === KEY.ENTER || k === 65376) { doSearch($('search-input').value); e.preventDefault(); }
       else if (k === KEY.BACK || k === KEY.ESC || k === 65385) { closeSearch(); e.preventDefault(); }
       return;
@@ -1091,15 +1256,12 @@
     e.preventDefault();
   }
 
-  /* ---- PC support: scale the 1920x1080 layout to any window, and mouse controls ---- */
   var appEl = $('app');
   function fit() {
     var w = window.innerWidth, h = window.innerHeight;
-    if (!w || !h) { return; } /* window hidden or not laid out yet */
+    if (!w || !h) { return; }
     var s = Math.min(w / 1920, h / 1080);
     var x = (w - 1920 * s) / 2, y = (h - 1080 * s) / 2;
-    /* On a 1920x1080 TV no scaling is needed: skip the transform entirely, because a transform
-       forces the whole screen into a GPU layer, which is slow on old TVs. */
     var t = (Math.abs(s - 1) < 0.001 && Math.abs(x) < 1 && Math.abs(y) < 1) ? '' :
       'translate(' + x + 'px,' + y + 'px) scale(' + s + ')';
     appEl.style.webkitTransform = appEl.style.transform = t;
