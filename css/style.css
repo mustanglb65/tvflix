@@ -88,3 +88,10 @@ body.mouse .ep, body.mouse .chip2 { cursor: pointer; }
 #vidcore-frame { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0; }
 #vid { position: absolute; top: 0; left: 0; width: 1920px; height: 1080px; background: #000; z-index: 19; }
 #player-msg { position: absolute; top: 50%; left: 0; width: 100%; text-align: center; font-size: 40px; margin-top: -30px; z-index: 21; pointer-events: none; }
+/* season / episode bar (TV series player) */
+#epbar { position: absolute; top: 28px; left: 260px; right: 260px; height: 64px; z-index: 30; display: flex; align-items: center; padding: 0 20px; font-size: 26px; background: rgba(38,52,95,0.92); border-radius: 8px; white-space: nowrap; }
+#epbar .eb-l { margin: 0 10px 0 16px; color: #f4e7c5; }
+#epbar .eb-btn { padding: 4px 16px; margin: 0 8px; background: #2f4380; border-radius: 6px; font-size: 30px; line-height: 40px; cursor: pointer; }
+#epbar select { font-size: 26px; padding: 6px 10px; background: #0a1124; color: #fff; border: 1px solid #4a5a8a; border-radius: 6px; }
+#eb-title { margin-left: 24px; color: #c9d3f0; overflow: hidden; text-overflow: ellipsis; }
+#player.tvmode .iframe-container { margin-top: 110px; height: 970px; }
