@@ -16,6 +16,13 @@
     { "title": "Free to Watch: Classic TV", "source": "archive", "limit": 40, "query": "collection:classic_tv AND mediatype:movies" },
     { "title": "Free to Watch: Cartoons", "source": "archive", "limit": 40, "query": "collection:animationandcartoons AND mediatype:movies" },
     { "title": "Free to Watch: Silent Films", "source": "archive", "limit": 40, "query": "collection:silent_films AND mediatype:movies" },
+    { "title": "Free to Watch: Dramas", "source": "archive", "limit": 40, "query": "collection:feature_films AND subject:drama AND mediatype:movies" },
+    { "title": "Free to Watch: Adventure", "source": "archive", "limit": 40, "query": "collection:feature_films AND subject:adventure AND mediatype:movies" },
+    { "title": "Free to Watch: Mystery & Crime", "source": "archive", "limit": 40, "query": "collection:feature_films AND (subject:mystery OR subject:crime) AND mediatype:movies" },
+    { "title": "Free to Watch: War Films", "source": "archive", "limit": 40, "query": "collection:feature_films AND subject:war AND mediatype:movies" },
+    { "title": "Free to Watch: Romance", "source": "archive", "limit": 40, "query": "collection:feature_films AND subject:romance AND mediatype:movies" },
+    { "title": "Free to Watch: Documentaries", "source": "archive", "limit": 40, "query": "collection:feature_films AND subject:documentary AND mediatype:movies" },
+    { "title": "Free to Watch: Kids & Family", "source": "archive", "limit": 40, "query": "collection:feature_films AND (subject:family OR subject:children) AND mediatype:movies" },
 
     {
       "title": "My Library",
