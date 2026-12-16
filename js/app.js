@@ -10,7 +10,7 @@
   var current = null;
   var msgTimer = null;
 
-  var BUILD = '1.9.0';
+  var BUILD = '1.9.1';
 
   /* Phones get a touch layout (css/mobile.css). TVs and PCs are unchanged. Add ?mobile=1 to preview it. */
   var MOBILE = (function () {
@@ -1205,7 +1205,7 @@
     showMsg('Loading VidCore Stream...', true);
     vidcoreFrame.onload = function () {
       clearTimeout(vidcoreWatch);
-      if (MOBILE) { showMsg(''); return; }
+      if (MOBILE || !(window.tizen || /Tizen|SMART-?TV/i.test(navigator.userAgent))) { showMsg(''); return; } /* hint is for TV remotes only */
       showMsg('Press OK to select the player, then OK again to play', true);
       clearTimeout(msgTimer);
       msgTimer = setTimeout(function () { if (!frameFocused) { showMsg(''); } }, 8000);
