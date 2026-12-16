@@ -1,0 +1,65 @@
+/* Phone layout. Every rule is scoped to body.mobile, so TVs and PCs are not affected. */
+body.mobile { -webkit-text-size-adjust: 100%; touch-action: manipulation; }
+body.mobile #app { position: fixed; top: 0; right: 0; bottom: 0; left: 0; width: auto; height: auto; transform: none; }
+body.mobile .mouseonly { display: block; }
+body.mobile .arrow, body.mobile #credit, body.mobile #vhint, body.mobile #search-hint, body.mobile #trailer-hint, body.mobile #player #trailer-hint { display: none; }
+
+body.mobile #topbar { height: 60px; padding: 14px 12px; }
+body.mobile .logo { font-size: 16px; letter-spacing: 1px; line-height: 32px; }
+body.mobile #status { display: block; position: absolute; left: 12px; top: 44px; margin: 0; font-size: 11px; }
+body.mobile .sbtn { top: 12px; right: 12px; font-size: 14px; padding: 6px 12px; border-width: 2px; }
+body.mobile #homeback { right: 120px; }
+body.mobile .sbtn.hidden { display: none !important; }
+
+body.mobile #rows { top: 60px; bottom: 0; width: 100%; height: auto; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+body.mobile #rows-inner { transition: none; padding-bottom: 40px; }
+body.mobile .row { height: auto; padding-left: 0; overflow: visible; margin-bottom: 14px; }
+body.mobile .row-title { font-size: 16px; margin: 8px 12px; }
+body.mobile .track-wrap { width: 100%; height: auto; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
+body.mobile .track { padding: 0 12px 4px; transition: none; width: max-content; }
+body.mobile .card { width: 118px; height: 176px; margin-right: 10px; border-width: 0; }
+body.mobile .card.focus { transform: none; box-shadow: none; }
+body.mobile .card .cap { font-size: 11px; padding: 5px 6px; }
+body.mobile .badge { display: none; }
+
+body.mobile #detail { display: flex; flex-direction: column; align-items: center; width: 100%; height: 100%; padding: 64px 16px 40px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+body.mobile #detail-poster { width: 160px; height: 240px; }
+body.mobile #detail-info { margin: 14px 0 0; width: 100%; text-align: center; }
+body.mobile #detail-title { font-size: 22px; margin-bottom: 8px; }
+body.mobile #detail-desc { font-size: 14px; max-height: none; margin-bottom: 12px; text-align: left; }
+body.mobile #detail-where { font-size: 13px; margin-bottom: 14px; }
+body.mobile .btn, body.mobile #detail-buttons .btn { display: block; width: 100%; margin: 0 0 10px; padding: 12px; font-size: 16px; border-width: 2px; }
+body.mobile #detail-buttons .btn.hidden { display: none !important; }
+body.mobile #eps { position: static; width: 100%; margin-top: 8px; order: 3; flex: 0 0 auto; }
+body.mobile #eps-seasons { overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 4px; }
+body.mobile .chip2 { font-size: 14px; padding: 8px 14px; margin-right: 8px; border-width: 2px; }
+body.mobile .ep { height: auto; line-height: 20px; padding: 12px; font-size: 14px; border-width: 2px; }
+body.mobile .ep-title { max-width: 75%; }
+body.mobile .ep-state { font-size: 12px; }
+body.mobile #eps-more { font-size: 12px; }
+
+body.mobile .backbtn { top: 12px; left: 12px; font-size: 14px; padding: 7px 14px; }
+
+body.mobile #search { width: 100%; height: 100%; padding: 80px 16px; }
+body.mobile #search-title { font-size: 22px; margin-bottom: 16px; }
+body.mobile #search-input { width: 100%; font-size: 18px; padding: 12px; border-width: 2px; }
+
+body.mobile #player, body.mobile #trailer, body.mobile #vid, body.mobile #trailer-frame { width: 100%; height: 100%; }
+body.mobile .iframe-container { width: 100%; height: 100%; }
+body.mobile #player.tvmode .iframe-container { margin-top: 112px; height: calc(100% - 112px); }
+body.mobile #player-msg { font-size: 16px; padding: 0 16px; margin-top: -10px; }
+body.mobile #epbar { top: 56px; left: 0; right: 0; height: 52px; padding: 0 6px; justify-content: center; border-radius: 0; font-size: 13px; }
+body.mobile #epbar .eb-l, body.mobile #eb-title { display: none; }
+body.mobile #epbar .eb-btn { padding: 0 10px; margin: 0 3px; font-size: 22px; line-height: 34px; }
+body.mobile #epbar select { font-size: 16px; padding: 4px; max-width: 30vw; }
+body.mobile #vbar { width: 100%; padding: 16px 12px 24px; }
+body.mobile #vprog { height: 10px; margin-bottom: 10px; }
+body.mobile #vrow { flex-wrap: wrap; font-size: 13px; }
+body.mobile .vb { margin: 6px 6px 0 0; padding: 8px 10px; font-size: 13px; }
+
+/* phone held sideways: give the video the full height and keep the bar beside the Back button */
+@media (orientation: landscape) {
+  body.mobile #epbar { top: 4px; left: 110px; right: 8px; height: 44px; border-radius: 8px; }
+  body.mobile #player .backbtn { top: 10px; }
+  body.mobile #player.tvmode .iframe-container { margin-top: 52px; height: calc(100% - 52px); }
+}
