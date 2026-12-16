@@ -10,7 +10,7 @@
   var current = null;
   var msgTimer = null;
 
-  var BUILD = '1.9.2';
+  var BUILD = '1.9.3';
 
   /* Phones get a touch layout (css/mobile.css). TVs and PCs are unchanged. Add ?mobile=1 to preview it. */
   var MOBILE = (function () {
