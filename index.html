@@ -9,8 +9,8 @@
 <meta name="apple-mobile-web-app-title" content="Flixer">
 <meta name="theme-color" content="#0a1124">
 <link rel="apple-touch-icon" href="icon.png">
-<link rel="stylesheet" href="css/style.css?v=1.9.0">
-<link rel="stylesheet" href="css/mobile.css?v=1.9.0">
+<link rel="stylesheet" href="css/style.css?v=1.9.1">
+<link rel="stylesheet" href="css/mobile.css?v=1.9.1">
 </head>
 <body>
 <div id="app">
@@ -52,7 +52,7 @@
 
   <div id="player" class="hidden">
     <div class="iframe-container">
-      <iframe id="vidcore-frame" src="about:blank" frameborder="0" allowfullscreen allow="autoplay; encrypted-media; fullscreen"></iframe>
+      <iframe id="vidcore-frame" src="about:blank" sandbox="allow-scripts allow-same-origin allow-forms allow-presentation" frameborder="0" allowfullscreen allow="autoplay; encrypted-media; fullscreen"></iframe>
     </div>
     <video id="vid" class="hidden" preload="auto"></video>
     <div id="player-msg"></div>
@@ -87,7 +87,7 @@
 
   <div id="credit">This product uses the TMDB API but is not endorsed or certified by TMDB. Streaming data by JustWatch.</div>
 </div>
-<script src="js/config.js?v=1.9.0"></script>
-<script src="js/app.js?v=1.9.0"></script>
+<script src="js/config.js?v=1.9.1"></script>
+<script src="js/app.js?v=1.9.1"></script>
 </body>
 </html>
