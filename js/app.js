@@ -10,7 +10,20 @@
   var current = null;
   var msgTimer = null;
 
-  var BUILD = '1.8.2';
+  var BUILD = '1.9.0';
+
+  /* Phones get a touch layout (css/mobile.css). TVs and PCs are unchanged. Add ?mobile=1 to preview it. */
+  var MOBILE = (function () {
+    if (/[?&]mobile=1/.test(location.search)) { return true; }
+    if (window.tizen || /Tizen|SMART-?TV/i.test(navigator.userAgent)) { return false; }
+    return !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches &&
+      Math.min(window.screen.width, window.screen.height) < 700);
+  })();
+  if (MOBILE) {
+    document.body.className += ' mobile';
+    var vp = document.querySelector('meta[name=viewport]');
+    if (vp) { vp.setAttribute('content', 'width=device-width, initial-scale=1, viewport-fit=cover'); }
+  }
 
   var $ = function (id) { return document.getElementById(id); };
   $('credit').textContent = $('credit').textContent + '  ·  TVFlix v' + BUILD;
@@ -269,10 +282,36 @@
     });
   }
 
+  var posterWatcher = null;
+  function watchPoster(card, url) {
+    if (!window.IntersectionObserver) { card.style.backgroundImage = 'url(' + url + ')'; return; }
+    if (!posterWatcher) {
+      posterWatcher = new IntersectionObserver(function (entries) {
+        entries.forEach(function (en) {
+          if (!en.isIntersecting) { return; }
+          en.target.style.backgroundImage = 'url(' + en.target.getAttribute('data-poster') + ')';
+          posterWatcher.unobserve(en.target);
+        });
+      }, { rootMargin: '300px' });
+    }
+    posterWatcher.observe(card);
+  }
+
+  function pushScreen() { if (MOBILE && history.pushState) { history.pushState({ tvflix: 1 }, ''); } }
+
+  /* On phones, load frames with replace() so they don't add their own Back steps. */
+  function setFrame(frame, url) {
+    if (MOBILE && frame.contentWindow) {
+      try { frame.contentWindow.location.replace(url); return; } catch (e) {}
+    }
+    frame.src = url;
+  }
+
   function makeCard(it, r, c) {
     var card = document.createElement('div');
     card.className = 'card';
     if (it.poster) { card.setAttribute('data-poster', it.poster); }
+    if (MOBILE && it.poster) { watchPoster(card, it.poster); }
     var cap = document.createElement('div');
     cap.className = 'cap';
     cap.textContent = it.title;
@@ -288,6 +327,12 @@
   }
 
   function render(keepFocus) {
+    var scrolled = {};
+    if (MOBILE && keepFocus) {
+      Array.prototype.forEach.call(rowsInner.children, function (el) {
+        scrolled[el.querySelector('.row-title').textContent] = el.querySelector('.track-wrap').scrollLeft;
+      });
+    }
     rowsInner.innerHTML = '';
     lastFocusEl = null;
     rows.forEach(function (row, r) {
@@ -317,6 +362,12 @@
       rowEl.appendChild(t);
       rowEl.appendChild(wrap);
       rowsInner.appendChild(rowEl);
+      if (MOBILE) {
+        wrap.scrollLeft = scrolled[row.title] || 0;
+        wrap.addEventListener('scroll', function () {
+          if (wrap.scrollLeft + wrap.clientWidth > wrap.scrollWidth - 600) { loadMore(row); }
+        });
+      }
     });
     $('homeback').className = 'sbtn mouseonly' + (homeRows ? '' : ' hidden');
     if (keepFocus) {
@@ -331,6 +382,7 @@
   var homeRows = null;
 
   function openSearch() {
+    pushScreen();
     var inp = $('search-input');
     inp.value = '';
     searchCancelled = false;
@@ -455,6 +507,7 @@
   function updateFocus() {
     $('searchbtn').className = 'sbtn' + (focus.r === -1 ? ' focus' : '');
     var rowEls = rowsInner.children;
+    if (MOBILE) { return; } /* touch scrolling replaces the focus-driven sliding */
     for (var r = 0; r < rowEls.length; r++) {
       var track = rowEls[r].querySelector('.track');
       var cards = track.children;
@@ -661,7 +714,8 @@
     if (epIdx >= epTop + 5) { epTop = epIdx - 4; }
     var lbox = $('eps-list');
     lbox.innerHTML = '';
-    for (var i = epTop; i < Math.min(list.length, epTop + 5); i++) {
+    var first = MOBILE ? 0 : epTop, shown = MOBILE ? list.length : 5;
+    for (var i = first; i < Math.min(list.length, first + shown); i++) {
       (function (i) {
         var ep = list[i], p = getProg(current, ep.key);
         var row = document.createElement('div');
@@ -747,6 +801,7 @@
   }
 
   function openDetail() {
+    pushScreen();
     current = rows[focus.r].items[focus.c];
     $('detail-title').textContent = current.title;
     $('detail-desc').textContent = (current.meta ? current.meta + '  —  ' : '') +
@@ -815,14 +870,15 @@
   }
 
   function openTrailer() {
-    $('trailer-frame').src = 'https://www.youtube.com/embed/' + encodeURIComponent(current.trailer) +
-      '?autoplay=1&rel=0&modestbranding=1';
+    pushScreen();
+    setFrame($('trailer-frame'), 'https://www.youtube.com/embed/' + encodeURIComponent(current.trailer) +
+      '?autoplay=1&rel=0&modestbranding=1');
     $('trailer').className = '';
     view = 'trailer';
   }
 
   function closeTrailer() {
-    $('trailer-frame').src = 'about:blank';
+    setFrame($('trailer-frame'), 'about:blank');
     $('trailer').className = 'hidden';
     view = 'detail';
     try { window.focus(); } catch (e) {}
@@ -922,6 +978,7 @@
 
   function playEpisode(ep) {
     var item = current;
+    if (view !== 'player') { pushScreen(); }
     $('player').className = '';
     view = 'player';
     playing = { item: item, ep: ep };
@@ -1148,11 +1205,12 @@
     showMsg('Loading VidCore Stream...', true);
     vidcoreFrame.onload = function () {
       clearTimeout(vidcoreWatch);
+      if (MOBILE) { showMsg(''); return; }
       showMsg('Press OK to select the player, then OK again to play', true);
       clearTimeout(msgTimer);
       msgTimer = setTimeout(function () { if (!frameFocused) { showMsg(''); } }, 8000);
     };
-    vidcoreFrame.src = url;
+    setFrame(vidcoreFrame, url);
   }
 
   var vidcoreOn = false;
@@ -1168,6 +1226,7 @@
   }
 
   function play() {
+    if (view !== 'player') { pushScreen(); }
     $('player').className = '';
     view = 'player';
     if (current.eps && current.eps.length) { playEpisode(resumeEpisode(current)); return; }
@@ -1184,7 +1243,7 @@
     vidcoreOn = false;
     frameFocused = false;
     clearTimeout(vidcoreWatch);
-    vidcoreFrame.src = 'about:blank';
+    setFrame(vidcoreFrame, 'about:blank');
     $('player').className = 'hidden';
     $('detail').className = '';
     view = 'detail';
@@ -1291,6 +1350,7 @@
 
   var appEl = $('app');
   function fit() {
+    if (MOBILE) { return; }
     var w = window.innerWidth, h = window.innerHeight;
     if (!w || !h) { return; }
     var s = Math.min(w / 1920, h / 1080);
@@ -1319,9 +1379,9 @@
     e.preventDefault();
   });
 
-  var goBack = function () { fireKey(KEY.ESC); };
+  var goBack = function () { if (MOBILE) { history.back(); } else { fireKey(KEY.ESC); } };
   ['back-detail', 'back-search', 'back-player', 'back-trailer'].forEach(function (id) { $(id).onclick = goBack; });
-  $('homeback').onclick = function () { leaveResults(); };
+  $('homeback').onclick = function () { if (MOBILE) { history.back(); } else { leaveResults(); } };
   $('searchbtn').onclick = function () { focus.r = -1; updateFocus(); openSearch(); };
   $('detail-play').onclick = function () { detailBtn = 0; detailZone = 0; updateButtons(); play(); };
   $('detail-trailer').onclick = function () { detailBtn = 1; updateButtons(); openTrailer(); };
@@ -1343,6 +1403,9 @@
         .forEach(function (n) { try { tizen.tvinputdevice.registerKey(n); } catch (e) {} });
     }
   } catch (e) {}
+
+  /* The phone's Back button or gesture closes the current screen (see pushScreen). */
+  if (MOBILE) { window.addEventListener('popstate', function () { fireKey(KEY.ESC); }); }
 
   loadCatalog();
 })();
